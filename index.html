@@ -1,0 +1,1082 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Super Adrian: A Brother's Quest</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+    font-family: 'Press Start 2P', 'Courier New', monospace;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+  #game {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    image-rendering: pixelated;
+    image-rendering: -moz-crisp-edges;
+    image-rendering: crisp-edges;
+  }
+  .btn {
+    position: absolute;
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.18);
+    border: 3px solid rgba(255,255,255,0.6);
+    color: #fff;
+    font-size: 28px;
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    touch-action: none;
+    z-index: 10;
+    transition: transform 0.05s;
+  }
+  .btn:active { transform: scale(0.9); background: rgba(255,255,255,0.35); }
+  #btn-left  { bottom: 24px; left: 24px; }
+  #btn-right { bottom: 24px; left: 112px; }
+  #btn-jump  { bottom: 24px; right: 24px; width: 88px; height: 88px; background: rgba(255,120,60,0.5); border-color: #ffb37a; }
+  .hidden { display: none !important; }
+  @media (max-width: 500px) {
+    .btn { width: 64px; height: 64px; font-size: 24px; }
+    #btn-right { left: 100px; }
+    #btn-jump { width: 78px; height: 78px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<button class="btn hidden" id="btn-left" aria-label="Left">◀</button>
+<button class="btn hidden" id="btn-right" aria-label="Right">▶</button>
+<button class="btn hidden" id="btn-jump" aria-label="Jump">▲</button>
+
+<script>
+/* =========================================================
+   SUPER ADRIAN: A BROTHER'S QUEST
+   Designed by Uncle Mario
+   ========================================================= */
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+// ----- Virtual resolution (16-bit feel) -----
+const VW = 320, VH = 480;
+let scale = 1, offsetX = 0, offsetY = 0;
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  canvas.width = w; canvas.height = h;
+  const sx = w / VW, sy = h / VH;
+  scale = Math.min(sx, sy);
+  // On tall screens, fill height; on wide screens, fill with letterboxing
+  scale = Math.max(sx, sy) * 0.98;
+  offsetX = (w - VW * scale) / 2;
+  offsetY = (h - VH * scale) / 2;
+  ctx.imageSmoothingEnabled = false;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ----- Palette (16-bit Phoenix sunset) -----
+const C = {
+  skyTop: '#ffb86b',
+  skyMid: '#ff7a9c',
+  skyLow: '#6b4a9e',
+  mountain1: '#3d2a5e',
+  mountain2: '#5a3a7a',
+  ground: '#c88a4a',
+  sand: '#e8b272',
+  brick: '#d26b3a',
+  brickDark: '#8f3f1c',
+  grass: '#4ac16d',
+  cloud: '#fff5e1',
+  cactus: '#3d8a4a',
+  cactusDark: '#2a5e33',
+  saguaro: '#4ea85a',
+  adrianSkin: '#f4c79a',
+  adrianHair: '#2a1a10',
+  adrianShirt: '#e83a3a',
+  adrianShirtLt: '#ff6a6a',
+  adrianPants: '#3a6ac8',
+  adrianCape: '#ffd23a',
+  adrianBag: '#6a3a1a',
+  samSkin: '#f4c79a',
+  samHair: '#2a1a10',
+  samDiaper: '#ffffff',
+  samDiaperShade: '#d8d8e8',
+  monster1: '#a85aff',
+  monster2: '#ff5aa8',
+  monster3: '#5affaa',
+  eyeWhite: '#ffffff',
+  eyeBlack: '#1a1a2a',
+  momSkin: '#f4c79a',
+  momHair: '#2a1a10',
+  momDress: '#e83a8a',
+  dadSkin: '#f4c79a',
+  dadHair: '#2a1a10',
+  dadShirt: '#3a8ae8',
+  sis1Skin: '#c8945a', // tan older sister
+  sis1Hair: '#2a1a10',
+  sis1Dress: '#a83aff',
+  sis2Skin: '#f4c79a', // lighter sister
+  sis2Hair: '#3a2a1a',
+  sis2Dress: '#ff9a3a',
+  text: '#ffffff',
+  textShadow: '#1a0a2a',
+  gold: '#ffd23a',
+  goldDk: '#c89a1a'
+};
+
+// ----- Pixel drawing helper (works in virtual coords) -----
+function px(x, y, w, h, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.floor(offsetX + x * scale), Math.floor(offsetY + y * scale),
+               Math.ceil(w * scale), Math.ceil(h * scale));
+}
+function rect(x, y, w, h, color) { px(x, y, w, h, color); }
+
+// ----- Input -----
+const input = { left: false, right: false, jump: false, jumpPressed: false };
+const keys = {};
+window.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (['ArrowLeft','ArrowRight','ArrowUp',' ','a','d','w'].includes(e.key)) e.preventDefault();
+  if (e.key === ' ' || e.key === 'ArrowUp' || e.key === 'w') input.jumpPressed = true;
+  if (state.screen === 'title' && (e.key === 'Enter' || e.key === ' ')) startGame();
+  if (state.screen === 'win' && (e.key === 'Enter' || e.key === ' ')) { state.screen = 'title'; }
+});
+window.addEventListener('keyup', e => { keys[e.key] = false; });
+
+function bindBtn(id, prop) {
+  const el = document.getElementById(id);
+  const on = e => { e.preventDefault(); input[prop] = true; if (prop === 'jump') input.jumpPressed = true; };
+  const off = e => { e.preventDefault(); input[prop] = false; };
+  el.addEventListener('touchstart', on, {passive:false});
+  el.addEventListener('touchend', off, {passive:false});
+  el.addEventListener('touchcancel', off, {passive:false});
+  el.addEventListener('mousedown', on);
+  el.addEventListener('mouseup', off);
+  el.addEventListener('mouseleave', off);
+}
+bindBtn('btn-left', 'left');
+bindBtn('btn-right', 'right');
+bindBtn('btn-jump', 'jump');
+
+// Show touch buttons on touch devices
+const isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+if (isTouch) {
+  document.getElementById('btn-left').classList.remove('hidden');
+  document.getElementById('btn-right').classList.remove('hidden');
+  document.getElementById('btn-jump').classList.remove('hidden');
+}
+
+// Also allow tapping canvas on title/win screens
+canvas.addEventListener('click', () => {
+  if (state.screen === 'title') startGame();
+  else if (state.screen === 'win') state.screen = 'title';
+});
+
+// ----- Game state -----
+const state = {
+  screen: 'title', // title | play | win
+  t: 0,
+  floor: 1,
+  maxFloor: 8,
+  stars: 0,
+  bumps: 0,
+  cheerIndex: 0,
+  cheerTimer: 0,
+  currentCheer: ''
+};
+
+const cheers = [
+  "YOU CAN DO IT ADRIAN!",
+  "SAVE SAM!",
+  "GO ADRIAN GO!",
+  "ALMOST THERE!",
+  "BE BRAVE!",
+  "WE LOVE YOU!",
+  "JUMP HIGH!",
+  "YOU'RE A HERO!"
+];
+
+// ----- Level / World -----
+const player = {
+  x: 40, y: 0, w: 14, h: 20,
+  vx: 0, vy: 0,
+  onGround: false,
+  facing: 1,
+  animT: 0
+};
+
+let platforms = [];   // {x,y,w,h}
+let ladders = [];     // (not used, kept for extensibility)
+let monsters = [];    // {x,y,w,h,vx,range,start,type,t}
+let stars = [];       // {x,y,taken,t}
+let goal = null;      // {x,y} Sam's position
+let worldHeight = 0;
+
+function buildLevel() {
+  platforms = [];
+  monsters = [];
+  stars = [];
+
+  // Floor count determines tower height
+  const floors = 8;
+  const floorH = 90;
+  worldHeight = floors * floorH + 120;
+
+  // Ground
+  platforms.push({x: 0, y: worldHeight - 24, w: VW, h: 24, ground: true});
+
+  // Build floors alternating left/right
+  for (let i = 0; i < floors; i++) {
+    const y = worldHeight - 24 - (i + 1) * floorH;
+    const leftSide = i % 2 === 0;
+
+    // Main platform
+    if (leftSide) {
+      platforms.push({x: 0, y: y, w: 200, h: 14});
+      // small step up to next
+      platforms.push({x: 240, y: y - 40, w: 80, h: 14});
+    } else {
+      platforms.push({x: 120, y: y, w: 200, h: 14});
+      platforms.push({x: 0, y: y - 40, w: 80, h: 14});
+    }
+
+    // Monsters (not on floor 0, scale with height)
+    if (i >= 1) {
+      const mx = leftSide ? 60 + Math.random() * 80 : 160 + Math.random() * 80;
+      const types = ['a','b','c'];
+      monsters.push({
+        x: mx, y: y - 14, w: 16, h: 14,
+        vx: 0.35 + i * 0.05,
+        startX: mx, range: 60,
+        type: types[i % 3],
+        t: Math.random() * 100
+      });
+    }
+
+    // Stars
+    const sx = leftSide ? 140 + Math.random() * 40 : 40 + Math.random() * 40;
+    stars.push({x: sx, y: y - 30, taken: false, t: Math.random() * 100});
+    if (i % 2 === 1) {
+      stars.push({x: leftSide ? 260 : 20, y: y - 70, taken: false, t: Math.random() * 100});
+    }
+  }
+
+  // Sam at the top
+  const topY = worldHeight - 24 - (floors + 1) * floorH + 60;
+  platforms.push({x: VW/2 - 50, y: topY + 30, w: 100, h: 14, top: true});
+  goal = {x: VW/2 - 8, y: topY + 10, w: 16, h: 20};
+
+  // Place player at bottom
+  player.x = 30;
+  player.y = worldHeight - 24 - 20;
+  player.vx = 0; player.vy = 0;
+  state.bumps = 0;
+  state.stars = 0;
+}
+
+// Camera follows player
+let camY = 0;
+function updateCamera() {
+  const targetY = player.y - VH * 0.6;
+  camY += (targetY - camY) * 0.15;
+  camY = Math.max(0, Math.min(worldHeight - VH, camY));
+}
+
+// ----- Physics -----
+const GRAV = 0.5;
+const MOVE = 1.6;
+const JUMP_V = -9.2;
+const MAX_FALL = 10;
+
+function updatePlayer() {
+  let ax = 0;
+  if (keys['ArrowLeft'] || keys['a'] || input.left) ax -= 1;
+  if (keys['ArrowRight'] || keys['d'] || input.right) ax += 1;
+
+  player.vx = ax * MOVE;
+  if (ax !== 0) player.facing = ax;
+
+  // Jump
+  const jumpHeld = keys[' '] || keys['ArrowUp'] || keys['w'] || input.jump;
+  if (jumpHeld && player.onGround) {
+    player.vy = JUMP_V;
+    player.onGround = false;
+  }
+  input.jumpPressed = false;
+
+  // Gravity
+  player.vy += GRAV;
+  if (player.vy > MAX_FALL) player.vy = MAX_FALL;
+
+  // Horizontal move + collide
+  player.x += player.vx;
+  if (player.x < 0) player.x = 0;
+  if (player.x + player.w > VW) player.x = VW - player.w;
+
+  // Vertical move + collide with platforms (one-way from above)
+  player.y += player.vy;
+  player.onGround = false;
+  for (const p of platforms) {
+    if (player.x + player.w > p.x && player.x < p.x + p.w) {
+      // landing on top
+      if (player.vy >= 0 && player.y + player.h >= p.y && player.y + player.h - player.vy <= p.y + 1) {
+        player.y = p.y - player.h;
+        player.vy = 0;
+        player.onGround = true;
+      }
+    }
+  }
+
+  // Monster collisions = bump back down
+  for (const m of monsters) {
+    if (rectOverlap(player, m)) {
+      bumpPlayer();
+      break;
+    }
+  }
+
+  // Star collect
+  for (const s of stars) {
+    if (!s.taken && Math.abs((player.x + player.w/2) - s.x) < 10 &&
+        Math.abs((player.y + player.h/2) - (s.y + 4)) < 10) {
+      s.taken = true;
+      state.stars++;
+    }
+  }
+
+  // Goal check
+  if (goal && rectOverlap(player, goal)) {
+    state.screen = 'win';
+    state.winT = 0;
+  }
+
+  player.animT += Math.abs(player.vx) * 0.2 + 0.05;
+}
+
+function bumpPlayer() {
+  // Push player back and down one "floor"
+  state.bumps++;
+  player.vy = -5;
+  player.vx = -player.facing * 3;
+  player.y += 40;
+  if (player.y > worldHeight - 44) player.y = worldHeight - 44;
+}
+
+function rectOverlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function updateMonsters() {
+  for (const m of monsters) {
+    m.x += m.vx;
+    if (m.x < m.startX - m.range) { m.x = m.startX - m.range; m.vx *= -1; }
+    if (m.x > m.startX + m.range) { m.x = m.startX + m.range; m.vx *= -1; }
+    m.t += 1;
+  }
+}
+
+function updateStars() {
+  for (const s of stars) s.t += 1;
+}
+
+// ===== SPRITES =====
+// Each sprite draws in virtual coords, with a small pixel unit.
+// We build 16-bit-style pixel characters by filling blocks.
+
+function drawAdrian(x, y, animT, facing) {
+  // 14x20 bounding box. Draw facing right; flip via scale
+  ctx.save();
+  const px = 1; // pixel unit in virtual coords
+  const bx = Math.floor(x), by = Math.floor(y);
+  const flip = facing < 0;
+  const fx = v => flip ? (bx + 14 - v) : (bx + v);
+
+  // Walk bob
+  const bob = Math.floor(Math.sin(animT) * 1);
+  const legFrame = Math.floor(animT) % 2;
+
+  // Cape (behind)
+  rect(fx(flip?1:-2), by + 5 + bob, 4, 10, C.adrianCape);
+  rect(fx(flip?0:-3), by + 6 + bob, 2, 8, C.adrianCape);
+
+  // Backpack (behind torso)
+  rect(fx(flip?10:2), by + 8 + bob, 4, 7, C.adrianBag);
+  rect(fx(flip?11:3), by + 9 + bob, 2, 2, '#3a1a08');
+
+  // Head
+  rect(fx(3), by + bob, 8, 7, C.adrianSkin);
+  // Hair (explorer hat-ish + dark hair)
+  rect(fx(3), by + bob, 8, 2, C.adrianHair);
+  rect(fx(2), by + 1 + bob, 10, 1, C.adrianHair);
+  // Hat brim (explorer)
+  rect(fx(1), by + 2 + bob, 12, 1, '#8a5a2a');
+  // Eyes
+  rect(fx(5), by + 3 + bob, 1, 2, C.eyeBlack);
+  rect(fx(8), by + 3 + bob, 1, 2, C.eyeBlack);
+  // Mouth (determined)
+  rect(fx(6), by + 5 + bob, 3, 1, '#7a3a2a');
+
+  // Torso (red shirt)
+  rect(fx(3), by + 7 + bob, 8, 6, C.adrianShirt);
+  rect(fx(3), by + 7 + bob, 8, 1, C.adrianShirtLt);
+  // "A" on chest
+  rect(fx(6), by + 9 + bob, 2, 1, C.adrianCape);
+  rect(fx(5), by + 10 + bob, 1, 2, C.adrianCape);
+  rect(fx(8), by + 10 + bob, 1, 2, C.adrianCape);
+  rect(fx(6), by + 11 + bob, 2, 1, C.adrianCape);
+
+  // Arms
+  rect(fx(2), by + 8 + bob, 1, 4, C.adrianSkin);
+  rect(fx(11), by + 8 + bob, 1, 4, C.adrianSkin);
+
+  // Legs (walk cycle)
+  if (legFrame === 0) {
+    rect(fx(4), by + 13 + bob, 2, 5, C.adrianPants);
+    rect(fx(8), by + 13 + bob, 2, 5, C.adrianPants);
+    rect(fx(4), by + 18 + bob, 2, 2, '#1a1a1a');
+    rect(fx(8), by + 18 + bob, 2, 2, '#1a1a1a');
+  } else {
+    rect(fx(4), by + 13 + bob, 2, 4, C.adrianPants);
+    rect(fx(8), by + 14 + bob, 2, 4, C.adrianPants);
+    rect(fx(3), by + 17 + bob, 3, 2, '#1a1a1a');
+    rect(fx(9), by + 18 + bob, 2, 2, '#1a1a1a');
+  }
+
+  ctx.restore();
+}
+
+function drawSam(x, y, t) {
+  // chubby baby in diaper, bouncing + giggling
+  const bob = Math.floor(Math.sin(t * 0.08) * 1);
+  const bx = Math.floor(x), by = Math.floor(y) + bob;
+  // Glow
+  for (let r = 8; r > 0; r -= 2) {
+    ctx.fillStyle = `rgba(255, 240, 140, ${0.08 + (8-r)*0.02})`;
+    ctx.fillRect(Math.floor(offsetX + (bx - r) * scale),
+                 Math.floor(offsetY + (by - r) * scale),
+                 Math.ceil((16 + r*2) * scale),
+                 Math.ceil((20 + r*2) * scale));
+  }
+  // Head (big)
+  rect(bx + 2, by, 12, 10, C.samSkin);
+  // Hair tuft
+  rect(bx + 6, by, 4, 2, C.samHair);
+  rect(bx + 7, by - 1, 2, 1, C.samHair);
+  // Eyes (happy, closed smile lines)
+  rect(bx + 5, by + 4, 2, 1, C.eyeBlack);
+  rect(bx + 9, by + 4, 2, 1, C.eyeBlack);
+  // Cheeks (blush)
+  rect(bx + 3, by + 6, 2, 1, '#ff9a9a');
+  rect(bx + 11, by + 6, 2, 1, '#ff9a9a');
+  // Smile
+  rect(bx + 6, by + 7, 4, 1, '#c83a3a');
+  // Body (chubby)
+  rect(bx + 3, by + 10, 10, 5, C.samSkin);
+  // Diaper
+  rect(bx + 3, by + 14, 10, 4, C.samDiaper);
+  rect(bx + 3, by + 14, 10, 1, C.samDiaperShade);
+  // Arms waving
+  const wave = Math.sin(t * 0.12) > 0 ? 1 : 0;
+  rect(bx + 1, by + 10 - wave, 2, 4, C.samSkin);
+  rect(bx + 13, by + 10 - (1-wave), 2, 4, C.samSkin);
+  // Legs
+  rect(bx + 4, by + 17, 3, 3, C.samSkin);
+  rect(bx + 9, by + 17, 3, 3, C.samSkin);
+}
+
+function drawMonster(m) {
+  const t = m.t;
+  const bx = Math.floor(m.x), by = Math.floor(m.y);
+  const bob = Math.floor(Math.sin(t * 0.15) * 1);
+  let color;
+  if (m.type === 'a') color = C.monster1;
+  else if (m.type === 'b') color = C.monster2;
+  else color = C.monster3;
+
+  // Round goofy body
+  rect(bx + 2, by + bob, 12, 10, color);
+  rect(bx + 1, by + 2 + bob, 14, 6, color);
+  rect(bx + 3, by + 10 + bob, 10, 2, color);
+  // Feet
+  rect(bx + 3, by + 12 + bob, 3, 2, '#2a1a2a');
+  rect(bx + 10, by + 12 + bob, 3, 2, '#2a1a2a');
+  // Big googly eyes
+  rect(bx + 4, by + 3 + bob, 3, 3, C.eyeWhite);
+  rect(bx + 9, by + 3 + bob, 3, 3, C.eyeWhite);
+  const ex = Math.floor(Math.sin(t * 0.1) * 1);
+  rect(bx + 5 + ex, by + 4 + bob, 1, 1, C.eyeBlack);
+  rect(bx + 10 + ex, by + 4 + bob, 1, 1, C.eyeBlack);
+  // Goofy tongue
+  rect(bx + 7, by + 8 + bob, 2, 1, '#ff6a8a');
+}
+
+function drawStar(s) {
+  if (s.taken) return;
+  const t = s.t;
+  const bx = Math.floor(s.x) - 4, by = Math.floor(s.y) + Math.floor(Math.sin(t * 0.1) * 2);
+  rect(bx + 3, by, 2, 1, C.gold);
+  rect(bx + 2, by + 1, 4, 1, C.gold);
+  rect(bx, by + 2, 8, 2, C.gold);
+  rect(bx + 1, by + 4, 6, 1, C.goldDk);
+  rect(bx + 2, by + 5, 1, 1, C.goldDk);
+  rect(bx + 5, by + 5, 1, 1, C.goldDk);
+  // sparkle
+  if (Math.floor(t) % 20 < 10) rect(bx + 3, by - 2, 1, 1, '#fff');
+}
+
+// ----- Family (cheering at bottom) -----
+function drawMom(x, y, t) {
+  const bob = Math.floor(Math.sin(t * 0.1) * 1);
+  const bx = x, by = y + bob;
+  // Hair
+  rect(bx + 2, by, 10, 3, C.momHair);
+  rect(bx + 1, by + 1, 12, 4, C.momHair);
+  // Head
+  rect(bx + 3, by + 2, 8, 6, C.momSkin);
+  // Eyes
+  rect(bx + 5, by + 4, 1, 1, C.eyeBlack);
+  rect(bx + 8, by + 4, 1, 1, C.eyeBlack);
+  // Smile
+  rect(bx + 6, by + 6, 2, 1, '#c83a3a');
+  // Dress
+  rect(bx + 2, by + 8, 10, 8, C.momDress);
+  rect(bx + 1, by + 16, 12, 2, C.momDress);
+  // Arms up cheering
+  const wave = Math.sin(t * 0.15) > 0 ? -2 : 0;
+  rect(bx, by + 7 + wave, 2, 5, C.momSkin);
+  rect(bx + 12, by + 7 - wave, 2, 5, C.momSkin);
+  // Legs
+  rect(bx + 4, by + 18, 2, 3, C.momSkin);
+  rect(bx + 8, by + 18, 2, 3, C.momSkin);
+}
+
+function drawDad(x, y, t) {
+  const bob = Math.floor(Math.sin(t * 0.09 + 1) * 1);
+  const bx = x, by = y + bob;
+  // Hair
+  rect(bx + 2, by, 10, 2, C.dadHair);
+  rect(bx + 3, by + 1, 8, 1, C.dadHair);
+  // Head
+  rect(bx + 3, by + 2, 8, 6, C.dadSkin);
+  rect(bx + 5, by + 4, 1, 1, C.eyeBlack);
+  rect(bx + 8, by + 4, 1, 1, C.eyeBlack);
+  rect(bx + 6, by + 6, 2, 1, '#7a3a2a');
+  // Shirt
+  rect(bx + 2, by + 8, 10, 7, C.dadShirt);
+  // Pants
+  rect(bx + 2, by + 15, 10, 4, '#2a2a4a');
+  // Arms waving
+  const wave = Math.sin(t * 0.15 + 1) > 0 ? -2 : 0;
+  rect(bx, by + 7 + wave, 2, 5, C.dadSkin);
+  rect(bx + 12, by + 7 - wave, 2, 5, C.dadSkin);
+  // Legs
+  rect(bx + 4, by + 19, 2, 2, '#1a1a2a');
+  rect(bx + 8, by + 19, 2, 2, '#1a1a2a');
+}
+
+function drawSisTan(x, y, t) {
+  // Tan older sister — tallest
+  const bob = Math.floor(Math.sin(t * 0.12 + 2) * 1);
+  const bx = x, by = y + bob;
+  // Long hair
+  rect(bx + 1, by, 12, 3, C.sis1Hair);
+  rect(bx, by + 2, 14, 5, C.sis1Hair);
+  rect(bx + 1, by + 7, 2, 4, C.sis1Hair);
+  rect(bx + 11, by + 7, 2, 4, C.sis1Hair);
+  // Head (tan skin)
+  rect(bx + 3, by + 2, 8, 6, C.sis1Skin);
+  rect(bx + 5, by + 4, 1, 1, C.eyeBlack);
+  rect(bx + 8, by + 4, 1, 1, C.eyeBlack);
+  rect(bx + 6, by + 6, 2, 1, '#c83a3a');
+  // Dress
+  rect(bx + 2, by + 8, 10, 9, C.sis1Dress);
+  rect(bx + 1, by + 17, 12, 2, C.sis1Dress);
+  // Arms cheering
+  const wave = Math.sin(t * 0.15 + 2) > 0 ? -2 : 0;
+  rect(bx, by + 7 + wave, 2, 5, C.sis1Skin);
+  rect(bx + 12, by + 7 - wave, 2, 5, C.sis1Skin);
+  // Legs
+  rect(bx + 4, by + 19, 2, 3, C.sis1Skin);
+  rect(bx + 8, by + 19, 2, 3, C.sis1Skin);
+}
+
+function drawSisLight(x, y, t) {
+  // Lighter sister — shorter than tan sis but taller than Adrian
+  const bob = Math.floor(Math.sin(t * 0.11 + 3) * 1);
+  const bx = x, by = y + bob;
+  rect(bx + 1, by + 1, 12, 3, C.sis2Hair);
+  rect(bx, by + 3, 14, 4, C.sis2Hair);
+  rect(bx, by + 7, 2, 3, C.sis2Hair);
+  rect(bx + 12, by + 7, 2, 3, C.sis2Hair);
+  // Head
+  rect(bx + 3, by + 3, 8, 6, C.sis2Skin);
+  rect(bx + 5, by + 5, 1, 1, C.eyeBlack);
+  rect(bx + 8, by + 5, 1, 1, C.eyeBlack);
+  rect(bx + 6, by + 7, 2, 1, '#c83a3a');
+  // Dress
+  rect(bx + 2, by + 9, 10, 8, C.sis2Dress);
+  rect(bx + 1, by + 17, 12, 2, C.sis2Dress);
+  // Arms cheering
+  const wave = Math.sin(t * 0.15 + 3) > 0 ? -2 : 0;
+  rect(bx, by + 8 + wave, 2, 5, C.sis2Skin);
+  rect(bx + 12, by + 8 - wave, 2, 5, C.sis2Skin);
+  // Legs
+  rect(bx + 4, by + 19, 2, 2, C.sis2Skin);
+  rect(bx + 8, by + 19, 2, 2, C.sis2Skin);
+}
+
+// ===== BACKGROUND (Phoenix) =====
+function drawBackground(camY) {
+  // Sky gradient (banded 16-bit style)
+  const bands = [
+    {c: C.skyTop, h: 80},
+    {c: '#ff9a7a', h: 40},
+    {c: C.skyMid, h: 80},
+    {c: '#a07ac8', h: 80},
+    {c: C.skyLow, h: 200}
+  ];
+  let yy = 0;
+  for (const b of bands) {
+    rect(0, yy, VW, b.h, b.c);
+    yy += b.h;
+  }
+
+  // Sun (parallax)
+  const sunY = 60 - camY * 0.1;
+  rect(VW - 80, sunY, 40, 40, '#ffe28a');
+  rect(VW - 76, sunY - 2, 32, 44, '#ffe28a');
+  rect(VW - 78, sunY + 2, 36, 36, '#fff2a8');
+
+  // Distant mountains (parallax slow)
+  const mountY = 260 - camY * 0.15;
+  drawMountainRange(mountY, C.mountain1);
+  drawMountainRange(mountY + 20, C.mountain2);
+
+  // City skyline (Phoenix-ish)
+  const cityY = 340 - camY * 0.25;
+  drawCity(cityY);
+
+  // Desert ground at very bottom of world
+  const groundY = worldHeight - 24 - camY;
+  if (groundY < VH + 24) {
+    rect(0, groundY, VW, 24, C.sand);
+    rect(0, groundY, VW, 3, C.ground);
+    // Saguaros
+    for (let i = 0; i < 4; i++) {
+      const cx = 30 + i * 80;
+      drawSaguaro(cx, groundY - 24);
+    }
+  }
+
+  // Floating clouds (parallax)
+  for (let i = 0; i < 5; i++) {
+    const cx = (i * 90 + (state.t * 0.2) % 90) % (VW + 40) - 20;
+    const cy = (80 + i * 60 - camY * 0.2) % (VH + 100) - 50;
+    drawCloud(cx, cy);
+  }
+}
+
+function drawMountainRange(y, color) {
+  // Jagged pixel mountains
+  const peaks = [0, 40, 80, 130, 180, 220, 260, 310];
+  const heights = [30, 50, 40, 60, 35, 55, 45, 50];
+  for (let i = 0; i < peaks.length - 1; i++) {
+    const x = peaks[i], nx = peaks[i+1];
+    const h = heights[i];
+    // draw triangle-ish with rectangles
+    for (let j = 0; j < h; j++) {
+      const w = Math.max(1, Math.floor((nx - x) * (1 - j / h)));
+      rect(x + Math.floor(((nx - x) - w) / 2), y + h - j, w, 2, color);
+    }
+  }
+  rect(0, y + 60, VW, 20, color);
+}
+
+function drawCity(y) {
+  // Phoenix-style skyline: mid-rise + tall + palm silhouettes
+  const buildings = [
+    {x: 10, w: 24, h: 60, c: '#2a1a4a'},
+    {x: 38, w: 18, h: 40, c: '#1a0a3a'},
+    {x: 60, w: 30, h: 80, c: '#3a2a5a'}, // Chase Tower-ish tall one
+    {x: 94, w: 20, h: 50, c: '#2a1a4a'},
+    {x: 118, w: 26, h: 70, c: '#1a0a3a'},
+    {x: 148, w: 22, h: 55, c: '#3a2a5a'},
+    {x: 174, w: 18, h: 45, c: '#2a1a4a'},
+    {x: 196, w: 28, h: 65, c: '#1a0a3a'},
+    {x: 228, w: 20, h: 50, c: '#3a2a5a'},
+    {x: 252, w: 24, h: 70, c: '#2a1a4a'},
+    {x: 280, w: 20, h: 45, c: '#1a0a3a'},
+    {x: 304, w: 16, h: 40, c: '#3a2a5a'}
+  ];
+  for (const b of buildings) {
+    rect(b.x, y - b.h, b.w, b.h, b.c);
+    // lit windows
+    for (let wy = y - b.h + 4; wy < y - 4; wy += 6) {
+      for (let wx = b.x + 2; wx < b.x + b.w - 2; wx += 5) {
+        if ((wx + wy) % 7 < 3) rect(wx, wy, 2, 2, '#ffd26a');
+      }
+    }
+  }
+  // Palm trees
+  drawPalm(4, y);
+  drawPalm(VW - 14, y);
+}
+
+function drawPalm(x, y) {
+  rect(x + 3, y - 20, 2, 20, '#3a2a1a');
+  rect(x, y - 24, 4, 2, C.cactus);
+  rect(x + 4, y - 26, 4, 2, C.cactus);
+  rect(x - 2, y - 22, 3, 2, C.cactus);
+  rect(x + 6, y - 22, 3, 2, C.cactus);
+  rect(x + 2, y - 20, 4, 1, C.cactus);
+}
+
+function drawSaguaro(x, y) {
+  rect(x, y, 6, 24, C.saguaro);
+  rect(x + 1, y, 4, 24, C.cactus);
+  // arms
+  rect(x - 4, y + 8, 3, 2, C.saguaro);
+  rect(x - 4, y + 4, 2, 6, C.saguaro);
+  rect(x + 7, y + 12, 3, 2, C.saguaro);
+  rect(x + 8, y + 6, 2, 8, C.saguaro);
+  // spines
+  rect(x + 2, y + 4, 1, 1, C.cactusDark);
+  rect(x + 2, y + 10, 1, 1, C.cactusDark);
+  rect(x + 3, y + 16, 1, 1, C.cactusDark);
+}
+
+function drawCloud(x, y) {
+  rect(x + 2, y, 10, 4, C.cloud);
+  rect(x, y + 2, 14, 4, C.cloud);
+  rect(x + 3, y + 6, 8, 2, C.cloud);
+}
+
+// ===== PLATFORMS =====
+function drawPlatform(p) {
+  if (p.ground) return; // drawn via background ground
+  rect(p.x, p.y, p.w, p.h, C.brick);
+  rect(p.x, p.y, p.w, 2, '#ff9a5a');
+  rect(p.x, p.y + p.h - 2, p.w, 2, C.brickDark);
+  // brick pattern
+  for (let i = 0; i < p.w; i += 10) {
+    rect(p.x + i, p.y, 1, p.h, C.brickDark);
+  }
+}
+
+// ===== TEXT (16-bit style) =====
+function drawText(str, x, y, size, color, shadow) {
+  ctx.save();
+  const pxSize = Math.floor(size * scale);
+  ctx.font = `${pxSize}px 'Press Start 2P', monospace`;
+  ctx.textBaseline = 'top';
+  if (shadow) {
+    ctx.fillStyle = shadow;
+    ctx.fillText(str, Math.floor(offsetX + x * scale + 2), Math.floor(offsetY + y * scale + 2));
+  }
+  ctx.fillStyle = color;
+  ctx.fillText(str, Math.floor(offsetX + x * scale), Math.floor(offsetY + y * scale));
+  ctx.restore();
+}
+
+// ===== HUD =====
+function drawHUD() {
+  // Top bar background
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fillRect(offsetX, offsetY, VW * scale, 20 * scale);
+
+  drawText('STARS ' + state.stars, 6, 6, 8, C.gold, C.textShadow);
+  const height = Math.max(0, Math.floor(((worldHeight - 24) - (player.y + player.h)) / 10));
+  drawText('H ' + height, VW - 60, 6, 8, '#fff', C.textShadow);
+}
+
+// ===== FAMILY CHEER SECTION =====
+function drawFamilyAtBottom(camY) {
+  // Only draw if bottom is visible
+  const groundY = worldHeight - 24;
+  if (groundY - camY > VH + 10) return;
+
+  const y = groundY - 22;
+  // Positioned toward the right side so they don't block the player's start
+  drawDad(180, y - camY, state.t);
+  drawMom(210, y - camY, state.t);
+  drawSisTan(240, y - camY - 2, state.t); // tallest
+  drawSisLight(272, y - camY, state.t);
+
+  // Speech bubble cycling
+  state.cheerTimer++;
+  if (state.cheerTimer > 140) {
+    state.cheerTimer = 0;
+    state.cheerIndex = (state.cheerIndex + Math.floor(Math.random() * 2) + 1) % cheers.length;
+  }
+  const phrase = cheers[state.cheerIndex];
+  drawBubble(160, y - camY - 28, phrase);
+}
+
+function drawBubble(x, y, text) {
+  // Measure text
+  const w = Math.min(text.length * 5 + 10, 150);
+  const h = 16;
+  rect(x, y, w, h, '#fff');
+  rect(x - 1, y + 1, 1, h - 2, '#fff');
+  rect(x + w, y + 1, 1, h - 2, '#fff');
+  rect(x + 1, y - 1, w - 2, 1, '#fff');
+  rect(x + 1, y + h, w - 2, 1, '#fff');
+  // Tail
+  rect(x + 20, y + h, 3, 2, '#fff');
+  rect(x + 22, y + h + 2, 2, 2, '#fff');
+
+  // Fit text
+  ctx.save();
+  ctx.fillStyle = '#1a1a3a';
+  const pxSize = Math.floor(5 * scale);
+  ctx.font = `${pxSize}px 'Press Start 2P', monospace`;
+  ctx.textBaseline = 'top';
+  ctx.fillText(text, Math.floor(offsetX + (x + 4) * scale), Math.floor(offsetY + (y + 5) * scale));
+  ctx.restore();
+}
+
+// ===== TITLE SCREEN =====
+function drawTitle() {
+  state.t++;
+  // Sky background
+  drawBackground(0);
+  // Overlay slight darken
+  ctx.fillStyle = 'rgba(0,0,0,0.15)';
+  ctx.fillRect(offsetX, offsetY, VW * scale, VH * scale);
+
+  // Top tiny designer credit
+  drawText('DESIGNED BY UNCLE MARIO', VW/2 - 80, 8, 6, '#fff', C.textShadow);
+
+  // Big 16-bit title "SUPER ADRIAN"
+  drawBlockTitle('SUPER', VW/2 - 60, 36);
+  drawBlockTitle('ADRIAN', VW/2 - 72, 74);
+
+  // Subtitle
+  drawText("A BROTHER'S QUEST", VW/2 - 68, 116, 7, C.gold, C.textShadow);
+
+  // Family + heroes lineup on cover
+  const baseY = 260;
+  const t = state.t;
+  // Left to right: Dad, Mom, Adrian, Sam (held / floating), TanSis, LightSis
+  // But keep: Adrian shorter than both sisters
+  drawDad(40, baseY, t);
+  drawMom(68, baseY, t);
+
+  // Adrian waving in motion
+  drawAdrianCover(108, baseY + 2, t);
+  // Baby Sam floating next to Adrian waving
+  drawSamCover(140, baseY - 6, t);
+
+  // Tan sister (tallest) then light sister
+  drawSisTan(176, baseY - 4, t);
+  drawSisLight(208, baseY - 2, t);
+
+  // Ground line
+  rect(0, baseY + 22, VW, 4, C.ground);
+  rect(0, baseY + 26, VW, 60, C.sand);
+
+  // Press Start
+  if (Math.floor(state.t / 30) % 2 === 0) {
+    drawText('PRESS START', VW/2 - 44, 420, 8, '#fff', C.textShadow);
+  }
+  drawText(isTouch ? 'TAP TO BEGIN' : 'ENTER / SPACE', VW/2 - 52, 444, 6, C.gold, C.textShadow);
+}
+
+function drawAdrianCover(x, y, t) {
+  // Same as game Adrian, but waving arm
+  drawAdrian(x, y, t * 0.2, 1);
+  // overlay waving arm
+  const wave = Math.sin(t * 0.15) > 0 ? -2 : 0;
+  rect(x + 12, y + 5 + wave, 2, 4, C.adrianSkin);
+  rect(x + 13, y + 3 + wave, 2, 3, C.adrianSkin);
+}
+
+function drawSamCover(x, y, t) {
+  drawSam(x, y, t);
+}
+
+// Block-style pixel title letters for "SUPER ADRIAN"
+// Define 5x7 pixel font for uppercase letters used in title
+const FONT5x7 = {
+  'A': ['01110','10001','10001','11111','10001','10001','10001'],
+  'B': ['11110','10001','10001','11110','10001','10001','11110'],
+  'C': ['01111','10000','10000','10000','10000','10000','01111'],
+  'D': ['11110','10001','10001','10001','10001','10001','11110'],
+  'E': ['11111','10000','10000','11110','10000','10000','11111'],
+  'F': ['11111','10000','10000','11110','10000','10000','10000'],
+  'G': ['01111','10000','10000','10111','10001','10001','01111'],
+  'H': ['10001','10001','10001','11111','10001','10001','10001'],
+  'I': ['11111','00100','00100','00100','00100','00100','11111'],
+  'J': ['00111','00010','00010','00010','00010','10010','01100'],
+  'K': ['10001','10010','10100','11000','10100','10010','10001'],
+  'L': ['10000','10000','10000','10000','10000','10000','11111'],
+  'M': ['10001','11011','10101','10001','10001','10001','10001'],
+  'N': ['10001','11001','10101','10011','10001','10001','10001'],
+  'O': ['01110','10001','10001','10001','10001','10001','01110'],
+  'P': ['11110','10001','10001','11110','10000','10000','10000'],
+  'Q': ['01110','10001','10001','10001','10101','10010','01101'],
+  'R': ['11110','10001','10001','11110','10100','10010','10001'],
+  'S': ['01111','10000','10000','01110','00001','00001','11110'],
+  'T': ['11111','00100','00100','00100','00100','00100','00100'],
+  'U': ['10001','10001','10001','10001','10001','10001','01110'],
+  'V': ['10001','10001','10001','10001','10001','01010','00100'],
+  'W': ['10001','10001','10001','10001','10101','11011','10001'],
+  'X': ['10001','10001','01010','00100','01010','10001','10001'],
+  'Y': ['10001','10001','01010','00100','00100','00100','00100'],
+  'Z': ['11111','00001','00010','00100','01000','10000','11111'],
+  ' ': ['00000','00000','00000','00000','00000','00000','00000'],
+  "'": ['00100','00100','00000','00000','00000','00000','00000']
+};
+
+function drawBlockTitle(text, x, y) {
+  const pxSize = 3;
+  const letterW = 6;
+  // Mario-style: yellow with red outline + dark drop shadow
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i].toUpperCase();
+    const glyph = FONT5x7[ch];
+    if (!glyph) continue;
+    const gx = x + i * letterW * pxSize;
+    // shadow
+    drawGlyph(glyph, gx + 2, y + 2, pxSize, '#2a0a4a');
+    // outline
+    for (const [dx, dy] of [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,1],[-1,1],[1,-1]]) {
+      drawGlyph(glyph, gx + dx, y + dy, pxSize, '#c8142a');
+    }
+    // fill
+    drawGlyph(glyph, gx, y, pxSize, C.gold);
+    // highlight
+    drawGlyph(glyph, gx, y, pxSize, '#fff6c8', 0); // overlay top row
+  }
+}
+
+function drawGlyph(glyph, x, y, size, color, overlayRow) {
+  for (let r = 0; r < glyph.length; r++) {
+    if (overlayRow !== undefined && r > 1) continue;
+    const row = glyph[r];
+    for (let c = 0; c < row.length; c++) {
+      if (row[c] === '1') {
+        rect(x + c * size, y + r * size, size, size, color);
+      }
+    }
+  }
+}
+
+// ===== WIN SCREEN =====
+function drawWin() {
+  state.winT = (state.winT || 0) + 1;
+  drawBackground(worldHeight - VH);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(offsetX, offsetY, VW * scale, VH * scale);
+
+  drawBlockTitle('YOU', VW/2 - 24, 80);
+  drawBlockTitle('WIN', VW/2 - 24, 118);
+
+  drawText('SAM IS SAFE!', VW/2 - 48, 170, 8, C.gold, C.textShadow);
+  drawText('STARS: ' + state.stars, VW/2 - 36, 200, 7, '#fff', C.textShadow);
+
+  // Adrian holding Sam, family cheering
+  drawAdrian(130, 260, state.winT * 0.1, 1);
+  drawSam(148, 244, state.winT);
+
+  drawDad(40, 260, state.winT);
+  drawMom(68, 260, state.winT);
+  drawSisTan(190, 258, state.winT);
+  drawSisLight(222, 260, state.winT);
+
+  // Confetti
+  for (let i = 0; i < 40; i++) {
+    const cx = (i * 37 + state.winT * 2) % VW;
+    const cy = ((i * 53 + state.winT * 3) % VH);
+    const colors = ['#ff3a3a','#3aff6a','#3a9aff','#ffd23a','#ff3aff','#ffffff'];
+    rect(cx, cy, 2, 2, colors[i % colors.length]);
+  }
+
+  if (Math.floor(state.winT / 30) % 2 === 0) {
+    drawText(isTouch ? 'TAP TO PLAY AGAIN' : 'PRESS ENTER', VW/2 - 72, 440, 7, '#fff', C.textShadow);
+  }
+}
+
+// ===== MAIN LOOP =====
+function startGame() {
+  buildLevel();
+  state.screen = 'play';
+  state.t = 0;
+  state.cheerIndex = 0;
+  state.cheerTimer = 0;
+}
+
+function update() {
+  state.t++;
+  if (state.screen === 'play') {
+    updatePlayer();
+    updateMonsters();
+    updateStars();
+    updateCamera();
+  }
+}
+
+function render() {
+  // Clear
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (state.screen === 'title') {
+    drawTitle();
+    return;
+  }
+  if (state.screen === 'win') {
+    drawWin();
+    return;
+  }
+
+  // Play screen
+  drawBackground(camY);
+
+  // Draw family at bottom (world coords, camera offset)
+  drawFamilyAtBottom(camY);
+
+  // Platforms
+  for (const p of platforms) drawPlatform({...p, y: p.y - camY});
+
+  // Stars
+  for (const s of stars) drawStar({...s, y: s.y - camY});
+
+  // Monsters
+  for (const m of monsters) drawMonster({...m, y: m.y - camY});
+
+  // Goal / Sam
+  if (goal) drawSam(goal.x, goal.y - camY, state.t);
+
+  // Player
+  drawAdrian(player.x, player.y - camY, player.animT, player.facing);
+
+  drawHUD();
+}
+
+function loop() {
+  update();
+  render();
+  requestAnimationFrame(loop);
+}
+
+// Init
+loop();
+</script>
+</body>
+</html>
